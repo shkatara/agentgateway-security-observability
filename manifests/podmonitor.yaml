@@ -1,0 +1,21 @@
+# Confirm the proxy pod label first:
+#   kubectl get pods -n agentgateway-system --show-labels | grep proxy
+# If the label differs, update spec.selector.matchLabels below.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: agentgateway-proxy
+  namespace: agentgateway-system
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - agentgateway-system
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentgateway-proxy
+  podMetricsEndpoints:
+    - targetPort: 15020
+      path: /metrics
+      interval: 15s

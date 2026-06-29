@@ -1,0 +1,22 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: agentgateway-cost-alerts
+  namespace: telemetry
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: llm_cost
+      rules:
+        - alert: HighDailyLLMSpend
+          expr: |
+            (
+              (sum(increase(agentgateway_gen_ai_client_token_usage_sum{gen_ai_token_type="input"}[24h])) / 1000000) * 0.15 +
+              (sum(increase(agentgateway_gen_ai_client_token_usage_sum{gen_ai_token_type="output"}[24h])) / 1000000) * 0.60
+            ) > 50
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Estimated LLM spend over the last 24h exceeded 50 USD"
