@@ -131,7 +131,7 @@ You'll see this enforced live later in the guide.
 
 ### Reason 2: Cost and token visibility
 
-Agent traffic is expensive and, by default, invisible. agentgateway tracks token consumption for every single request and exposes it as a Prometheus metric (`agentgateway_gen_ai_client_token_usage`) with labels for the model, provider, and whether the tokens were input or output. From there you can:
+Agent traffic is expensive and, by default, invisible. agentgateway tracks token consumption for every single request and exposes it as a Prometheus metrics with labels for the model, provider, and whether the tokens were input or output. From there you can:
 
 - Calculate cost per request, per model, per user.
 - Graph spend in Grafana and alert when a daily budget is crossed.
@@ -299,10 +299,7 @@ kubectl apply -f manifests/openai-route.yaml
 **Step 4: Prove it works.** Notice there is no `Authorization` header in this `curl`. The gateway adds it.
 
 ```sh
-curl "localhost:8080/v1/chat/completions" -H content-type:application/json -d '{
-   "model": "gpt-4o-mini",
-   "messages": [{"role": "user", "content": "Say hello in one short sentence."}]
- }' | jq .choices[0].message.content
+curl -sS localhost:8080/v1/chat/completions -H content-type:application/json -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}' | jq ".choices[0].message.content"
 ```
 
 If you get a sentence back, your gateway is now a credential-free LLM endpoint.
@@ -409,13 +406,6 @@ Walk through a question like "what is my GitHub username":
 5. **Tool execution.** The agent calls `proxy/mcp-github` again, this time the MCP `tools/call` method for `get_me`. The gateway injects the PAT, checks the policy, forwards to GitHub, and the result comes back to the agent.
 6. **Second model call.** The agent calls `proxy/v1/chat/completions` again. This is the "LLM, again" step. The model turns the tool result into a written answer, and the agent returns it to you.
 
-The detail that trips people up is what that second model call actually sends. Each `/v1` call carries the entire conversation so far, because the gateway is stateless per request and the agent rebuilds the message list every time:
-
-- First call: `[system, user]` plus the tool schemas.
-- Second call: `[system, user, assistant(tool_call: get_me), tool(get_me result)]` plus the same schemas.
-
-So the second prompt is the first one with two messages appended, the model's own tool-call request and the tool's result. That growing, largely repeated history is why the input token count is high and why provider prompt caching covers most of it on the second call.
-
 Two things to hold onto. Both hops are credential-injected by the gateway, the OpenAI key on `/v1` and the GitHub PAT on `/mcp-github`, so the agent holds neither secret. And every step above is a line in the proxy logs, which is why those few log entries tell the whole story of a turn.
 
 ## How to Control Which MCP Tools the Agent Can Use
@@ -430,7 +420,7 @@ The mechanism is an `AgentgatewayPolicy` attached to the MCP backend. Its author
 kubectl apply -f manifests/github-tool-rbac.yaml
 ```
 
-**Step 2: Watch the blocked call (the deterministic proof).** Run the Inspector CLI again, this time against the now-forbidden `search_repositories` tool:
+**Step 2: Watch the blocked call.** Run the Inspector CLI again, this time against the now-forbidden `search_repositories` tool:
 
 ```sh
 npx @modelcontextprotocol/inspector@0.21.2 \
@@ -496,18 +486,6 @@ The labels (`gen_ai_request_model`, `gen_ai_system`, `gen_ai_token_type`) are wh
 
 The labels are what let you compute cost, which we do with a real dashboard in the next section.
 
-### The Admin UI
-
-For a fast visual sanity check of what the proxy is actually running, port-forward the UI:
-
-```sh
-kubectl port-forward deployment/agentgateway-proxy -n agentgateway-system 15000
-```
-
-Then open `http://localhost:15000/ui/` and browse to **Traffic → Routes** to inspect your routes and backends.
-
-## How to Build a Live Cost Dashboard with Prometheus and Grafana
-
 The metrics endpoint is fine for a peek, but the real payoff is a live dashboard that shows token throughput and an estimated dollar figure as your agents run. Everything in this section stays inside the same `kind` cluster. The proxy already exposes metrics on port `15020`, so we add Prometheus to scrape it and Grafana to draw it.
 
 ```
@@ -558,7 +536,7 @@ First, confirm the label on the proxy pod so the monitor selects it. This one st
 kubectl get pods -n agentgateway-system --show-labels | grep proxy
 ```
 
-agentgateway's own scrape configuration keys on the label `kgateway=kube-gateway` for data plane proxies, which is what the `PodMonitor` below uses. If your output shows a different label that uniquely identifies the proxy pod, for example `gateway.networking.k8s.io/gateway-name=agentgateway-proxy`, edit the `selector` in [`manifests/podmonitor.yaml`](./manifests/podmonitor.yaml) before applying it.
+Find the label that uniquely identifies the proxy pod (e.g. `app.kubernetes.io/name=agentgateway-proxy`), edit the `selector` in [`manifests/podmonitor.yaml`](./manifests/podmonitor.yaml) before applying it.
 
 ```sh
 kubectl apply -f manifests/podmonitor.yaml
@@ -595,11 +573,11 @@ Before touching Grafana, confirm the data landed. With the port-forward on `9090
 agentgateway_gen_ai_client_token_usage_sum
 ```
 
-You should see series with labels like `gen_ai_request_model="gpt-4o-mini"` and `gen_ai_token_type="input"`. If they are here, Grafana is just drawing what Prometheus already has.
+You should see series with labels like `gen_ai_request_model="gpt-4o-mini"` and `gen_ai_token_type="input"`.
 
 ### Step 5: Import the cost dashboard
 
-The dashboard is the file [`agentgateway-cost-dashboard.json`](./agentgateway-cost-dashboard.json) that ships alongside this guide. The Grafana sidecar auto-imports any ConfigMap in the `telemetry` namespace labeled `grafana_dashboard=1`, so from the directory that holds the file:
+The dashboard is the file [`agentgateway-cost-dashboard.json`](../agentgateway-cost-dashboard.json) that ships alongside this guide. The Grafana sidecar auto-imports any ConfigMap in the `telemetry` namespace labeled `grafana_dashboard=1`, so from the directory that holds the file:
 
 ```sh
 kubectl -n telemetry create configmap agentgateway-cost-dashboard \
@@ -608,10 +586,16 @@ kubectl -n telemetry create configmap agentgateway-cost-dashboard \
 kubectl -n telemetry label configmap agentgateway-cost-dashboard grafana_dashboard=1
 ```
 
-Then port-forward Grafana, log in with `admin` / `prom-operator`, and open the **agentgateway: Agent LLM Cost and Usage** dashboard under **Dashboards**.
+Then port-forward to Grafana.
 
 ```sh
-kubectl port-forward -n telemetry deployment/kube-prometheus-stack-grafana 3000
+kubectl port-forward -n telemetry deployment/kube-prometheus-stack-grafana 3000 &
+```
+
+The username is `admin`. You can get the password with: 
+
+```sh
+kubectl -n telemetry get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d
 ```
 
 With the traffic loop still running, the panels fill in within a scrape interval or two. If you would rather not use the file, build the same panels by hand from the queries in the next section.
@@ -632,25 +616,9 @@ Here is every query in the dashboard, which doubles as a cheat sheet for ad hoc 
 | MCP tool calls over time (by tool) | Which tools are being called, over time | `sum by (resource) (rate(agentgateway_mcp_requests_total{method="tools/call"}[5m]))` |
 | Total MCP tool calls (by tool) | How many times each tool was called | `sum by (resource) (agentgateway_mcp_requests_total{method="tools/call"})` |
 
-A note on the MCP metric. Tool activity is exposed as `agentgateway_mcp_requests_total`, with a `method` label (`tools/list`, `tools/call`, `initialize`) and, for tool calls, a `resource` label that holds the tool name. So `agentgateway_mcp_requests_total{method="tools/call", resource="get_me"}` is the per-tool call count. One subtlety worth knowing: the gateway counts the attempt even when a tool is blocked, so a tool you have hidden by policy can still show a rising count here. The metric records that a call was attempted, not whether it was allowed, so check the proxy logs to confirm the verdict. If the names differ on your build, run `curl -s localhost:15020/metrics | grep mcp` to see what is exposed.
-
-A word on HTTP status codes, because this trips people up. Scope the LLM status panel to the OpenAI route, otherwise MCP traffic leaks into it and you will see a lot of `405`s. Those `405`s are not blocked tools. They are MCP Streamable HTTP transport: the client issues a `GET` to open an SSE stream, or a `DELETE` to end a session, and that method is not allowed on the endpoint. A blocked tool is the opposite. It returns HTTP `200` with the `-32602 Unknown tool` body, so it never appears as an HTTP error. To see blocked attempts, watch the per-tool MCP panels instead: a tool that is not in your allow-list but still shows a call count is being attempted and rejected.
-
-The dashboard turns that into two dedicated panels by counting `tools/call` for any tool outside the allow-list, using `resource!="get_me"` because `get_me` is the only allowed tool here. Adjust that filter to match your own allow-list. Two caveats. The query assumes denied calls still record the real tool name, which this build does, and it infers "blocked" from "not allowed" rather than reading a verdict, because the metric carries no allowed-versus-denied label. If you want the literal `-32602 Unknown tool` text on a dashboard rather than a count, that lives only in the logs, not the metrics: ship the proxy logs to Loki and build a logs panel on the `Unknown tool` entries.
-
-### How to turn tokens into dollars
-
-There is no magic in the spend panel. It multiplies token counts by your provider's price:
-
-```
-cost = (input_tokens / 1,000,000 × input_price) + (output_tokens / 1,000,000 × output_price)
-```
-
-The dashboard keeps the two prices in hidden variables, `price_in` and `price_out`, defaulting to example values for a small model (0.15 and 0.60 USD per million tokens). Prices change often and vary by model, so treat those as placeholders. To set your real rates, open the dashboard settings, go to **Variables**, and edit `price_in` and `price_out`. The `increase(...[1h])` function gives the tokens consumed in the last hour, so the stat reads as spend over that window.
-
 ### See the blocked tool call on the dashboard
 
-The last panel ties back to the access-control section. If you applied the `AgentgatewayPolicy` that allows only `get_me`, every attempt to call another tool is rejected, and those rejections show up as tool-call errors. With the dashboard open, run a handful of blocked calls:
+When.  you applied the `AgentgatewayPolicy` that allows only `get_me`, every attempt to call another tool is rejected, and those rejections show up as tool-call errors. With the dashboard open, run a handful of blocked calls:
 
 ```sh
 for i in $(seq 1 5); do
