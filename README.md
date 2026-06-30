@@ -38,7 +38,8 @@ The agent ends up holding **no secrets of its own**. Its model calls go through 
 ├── agentgateway-cost-dashboard.json   # Grafana dashboard (token cost + tool usage)
 ├── observe.md                    # extended observability notes
 └── images/
-    └── agent-request-flow.png    # request-flow sequence diagram
+    ├── agent-request-flow.png    # request-flow sequence diagram
+    └── cost-dashboard.png         # Grafana dashboard screenshot
 ```
 
 ## Prerequisites
@@ -173,6 +174,12 @@ kubectl apply -f manifests/cost-alerts.yaml
 ```
 
 See [`observe.md`](observe.md) for the panel-by-panel walkthrough, the PromQL behind each one, and how blocked tool calls show up.
+
+Once traffic is flowing, the dashboard looks like this:
+
+![agentgateway cost and tool-usage dashboard in Grafana](images/cost-dashboard.png)
+
+Top row: MCP tool calls over time, and totals per tool. Middle: MCP transport HTTP by method and status, where the `GET 405/406` lines are normal Streamable HTTP and SSE transport negotiation, not blocked tools. Bottom: blocked tool-call attempts, every `tools/call` to a tool outside the allow-list (here, everything except `get_me`).
 
 ## Cleanup
 
