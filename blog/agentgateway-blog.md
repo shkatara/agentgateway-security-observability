@@ -248,7 +248,7 @@ NAME                            READY   STATUS    RESTARTS   AGE
 agentgateway-5495d98459-46dpk   1/1     Running   0          19s
 ```
 
-**Step 4: Create the gateway proxy.** This `Gateway` resource ([`manifests/gateway.yaml`](./manifests/gateway.yaml)) uses the `agentgateway` GatewayClass; the control plane sees it and deploys an actual proxy for you.
+**Step 4: Create the gateway proxy.** This `Gateway` resource ([`manifests/gateway.yaml`](../manifests/gateway.yaml)) uses the `agentgateway` GatewayClass; the control plane sees it and deploys an actual proxy for you.
 
 ```sh
 kubectl apply -f manifests/gateway.yaml
@@ -282,7 +282,7 @@ kubectl create secret generic openai-secret \
   --from-literal=Authorization="$OPENAI_API_KEY"
 ```
 
-**Step 2: Define the LLM backend.** The `AgentgatewayBackend` ([`manifests/openai-backend.yaml`](./manifests/openai-backend.yaml)) describes the provider and points at the secret for auth.
+**Step 2: Define the LLM backend.** The `AgentgatewayBackend` ([`manifests/openai-backend.yaml`](../manifests/openai-backend.yaml)) describes the provider and points at the secret for auth.
 
 ```sh
 kubectl apply -f manifests/openai-backend.yaml
@@ -290,7 +290,7 @@ kubectl apply -f manifests/openai-backend.yaml
 
 > **Want Anthropic instead?** Swap `provider.openai` for `provider.anthropic` and use an Anthropic key in the secret. The agent code does not change at all, because the agent only ever speaks the OpenAI-compatible API to the gateway.
 
-**Step 3: Route `/v1` to the LLM backend.** We use the `/v1` path prefix so that the standard OpenAI path `/v1/chat/completions` lands here, and so it never collides with the `/mcp-github` route we add next ([`manifests/openai-route.yaml`](./manifests/openai-route.yaml)).
+**Step 3: Route `/v1` to the LLM backend.** We use the `/v1` path prefix so that the standard OpenAI path `/v1/chat/completions` lands here, and so it never collides with the `/mcp-github` route we add next ([`manifests/openai-route.yaml`](../manifests/openai-route.yaml)).
 
 ```sh
 kubectl apply -f manifests/openai-route.yaml
@@ -314,13 +314,13 @@ For tools, we'll front the **remote GitHub MCP server**. It's a great choice for
 export GH_PAT='<your-github-personal-access-token>'
 ```
 
-**Step 2: Define the MCP backend.** This is a `static` target pointing at GitHub's MCP endpoint over HTTPS ([`manifests/github-mcp-backend.yaml`](./manifests/github-mcp-backend.yaml)).
+**Step 2: Define the MCP backend.** This is a `static` target pointing at GitHub's MCP endpoint over HTTPS ([`manifests/github-mcp-backend.yaml`](../manifests/github-mcp-backend.yaml)).
 
 ```sh
 kubectl apply -f manifests/github-mcp-backend.yaml
 ```
 
-**Step 3: Route `/mcp-github` to it, and inject the GitHub token.** The `RequestHeaderModifier` filter is where the gateway attaches your PAT, so the agent never sees it. The CORS filter lets the browser-based MCP Inspector connect during verification. The manifest ([`manifests/mcp-github-route.yaml`](./manifests/mcp-github-route.yaml)) keeps a `${GH_PAT}` placeholder, and `envsubst` fills it in at apply time so the token stays out of git.
+**Step 3: Route `/mcp-github` to it, and inject the GitHub token.** The `RequestHeaderModifier` filter is where the gateway attaches your PAT, so the agent never sees it. The CORS filter lets the browser-based MCP Inspector connect during verification. The manifest ([`manifests/mcp-github-route.yaml`](../manifests/mcp-github-route.yaml)) keeps a `${GH_PAT}` placeholder, and `envsubst` fills it in at apply time so the token stays out of git.
 
 ```sh
 envsubst < manifests/mcp-github-route.yaml | kubectl apply -f -
@@ -358,7 +358,7 @@ which adk    # expect .../.venv/bin/adk   (if not, run: hash -r)
 python -c "from google.adk.tools.mcp_tool import McpToolset; print('imports OK')"
 ```
 
-**Step 2: Create the agent.** The agent is a small two-file package, [`github_agent/__init__.py`](./github_agent/__init__.py) and [`github_agent/agent.py`](./github_agent/agent.py). The whole thing is one `Agent(...)` definition. The lines that matter both point at the gateway, and neither carries a real secret:
+**Step 2: Create the agent.** The agent is a small two-file package, [`github_agent/__init__.py`](../github_agent/__init__.py) and [`github_agent/agent.py`](../github_agent/agent.py). The whole thing is one `Agent(...)` definition. The lines that matter both point at the gateway, and neither carries a real secret:
 
 ```python
 # github_agent/agent.py (excerpt)
@@ -395,7 +395,7 @@ Both work right now, because we haven't restricted anything yet. That's exactly 
 
 Now that it works, here is what actually happens on the wire. The agent is the orchestrator. It makes a series of separate calls, and every one passes through agentgateway, which injects the right credential and applies the tool policy on each hop.
 
-![Sequence diagram of one ADK agent turn flowing through agentgateway to the GitHub MCP server and OpenAI](./images/agent-request-flow.png)
+![Sequence diagram of one ADK agent turn flowing through agentgateway to the GitHub MCP server and OpenAI](../images/agent-request-flow.png)
 
 Walk through a question like "what is my GitHub username":
 
@@ -414,7 +414,7 @@ This is the centerpiece. We're going to tell the gateway that this backend may o
 
 The mechanism is an `AgentgatewayPolicy` attached to the MCP backend. Its authorization rules are [CEL expressions](https://cel.dev/); rules are OR-ed together, and if a tool matches none of them, it is denied. Critically, the agent isn't asked to behave. The **gateway** refuses to forward the call.
 
-**Step 1: Apply the allow-list policy** ([`manifests/github-tool-rbac.yaml`](./manifests/github-tool-rbac.yaml)).
+**Step 1: Apply the allow-list policy** ([`manifests/github-tool-rbac.yaml`](../manifests/github-tool-rbac.yaml)).
 
 ```sh
 kubectl apply -f manifests/github-tool-rbac.yaml
@@ -536,7 +536,7 @@ First, confirm the label on the proxy pod so the monitor selects it. This one st
 kubectl get pods -n agentgateway-system --show-labels | grep proxy
 ```
 
-Find the label that uniquely identifies the proxy pod (e.g. `app.kubernetes.io/name=agentgateway-proxy`), edit the `selector` in [`manifests/podmonitor.yaml`](./manifests/podmonitor.yaml) before applying it.
+Find the label that uniquely identifies the proxy pod (e.g. `app.kubernetes.io/name=agentgateway-proxy`), edit the `selector` in [`manifests/podmonitor.yaml`](../manifests/podmonitor.yaml) before applying it.
 
 ```sh
 kubectl apply -f manifests/podmonitor.yaml
@@ -636,7 +636,7 @@ Each one comes back as `Unknown tool`, because the policy hides `search_reposito
 
 ### How to alert on spend
 
-You do not want to watch a dashboard all day. A `PrometheusRule` ([`manifests/cost-alerts.yaml`](./manifests/cost-alerts.yaml)) alerts when estimated daily spend crosses a threshold. The `release: kube-prometheus-stack` label is what makes the operator pick the rule up.
+You do not want to watch a dashboard all day. A `PrometheusRule` ([`manifests/cost-alerts.yaml`](../manifests/cost-alerts.yaml)) alerts when estimated daily spend crosses a threshold. The `release: kube-prometheus-stack` label is what makes the operator pick the rule up.
 
 ```sh
 kubectl apply -f manifests/cost-alerts.yaml
