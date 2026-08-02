@@ -18,6 +18,7 @@ The agent ends up holding **no secrets of its own**. Its model calls go through 
 - A **Google ADK agent** whose model and tools both go through the gateway.
 - **Tool-level access control**: allow one tool, and watch the gateway hide another so calling it returns `Unknown tool`.
 - A **Prometheus + Grafana cost dashboard** showing token throughput, per-tool calls, and an estimated dollar figure (Part 2).
+- **Rate limit MCP `tools/call`**: after **5 calls to the same tool in one minute**, the gateway returns rate-limit exceeded (see [`RATE_LIMIT.md`](RATE_LIMIT.md)).
 
 ## Repository layout
 
@@ -30,12 +31,17 @@ The agent ends up holding **no secrets of its own**. Its model calls go through 
 │   ├── github-mcp-backend.yaml   # remote GitHub MCP server backend
 │   ├── mcp-github-route.yaml     # routes /mcp-github, injects ${GH_PAT}
 │   ├── github-tool-rbac.yaml     # AgentgatewayPolicy: allow only get_me
+│   ├── ratelimit-service.yaml    # Redis + Envoy ratelimit (5 tools/call per min)
+│   ├── mcp-tool-ratelimit.yaml   # AgentgatewayPolicy: CEL on tools/call
 │   ├── podmonitor.yaml           # Prometheus scrape of the proxy
 │   └── cost-alerts.yaml          # PrometheusRule for daily LLM spend
 ├── github_agent/                 # Google ADK agent (model + tools via the gateway)
 │   ├── __init__.py
 │   └── agent.py
+├── scripts/
+│   └── demo-rate-limit.sh        # call get_me 7x; expect 5 OK then blocked
 ├── agentgateway-cost-dashboard.json   # Grafana dashboard (token cost + tool usage)
+├── RATE_LIMIT.md                 # end-to-end MCP tools/call rate-limit demo
 ├── observe.md                    # extended observability notes
 └── images/
     ├── agent-request-flow.png    # request-flow sequence diagram
@@ -147,6 +153,19 @@ npx @modelcontextprotocol/inspector@0.21.2 \
   --method tools/call --tool-name search_repositories --tool-arg query="kubernetes"
 # -> {"error":{"code":-32602,"message":"Unknown tool: search_repositories"}}
 ```
+
+## Rate-limit MCP tools/call (5 per minute)
+
+Cap each tool at **5 `tools/call` requests per minute** using global rate limiting (CEL on the JSON-RPC body). Handshake methods stay unlimited.
+
+```sh
+kubectl apply -f manifests/ratelimit-service.yaml
+kubectl apply -f manifests/mcp-tool-ratelimit.yaml
+./scripts/demo-rate-limit.sh
+# calls 1–5: get_me OK; calls 6–7: rate limit exceeded
+```
+
+Full walkthrough: [`RATE_LIMIT.md`](RATE_LIMIT.md).
 
 ## Observability (Part 2)
 

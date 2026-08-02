@@ -1,0 +1,35 @@
+# Global rate limit on MCP tools/call only (5 per tool per minute).
+# Attaches to the mcp-github HTTPRoute so initialize/tools/list stay unlimited.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: mcp-tool-ratelimit
+  namespace: agentgateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: mcp-github
+  traffic:
+    rateLimit:
+      global:
+        backendRef:
+          kind: Service
+          name: ratelimit
+          namespace: agentgateway-system
+          port: 8081
+        domain: mcp-tools
+        descriptors:
+          - entries:
+              # tools/call vs other MCP methods (initialize, tools/list, ...)
+              - name: mcp_method
+                expression: |
+                  json(request.body).with(body,
+                    body.method == "tools/call" ? "tools/call" : "other"
+                  )
+              # Per-tool counter bucket (e.g. get_me)
+              - name: tool_name
+                expression: |
+                  json(request.body).with(body,
+                    body.method == "tools/call" ? string(body.params.name) : "none"
+                  )
