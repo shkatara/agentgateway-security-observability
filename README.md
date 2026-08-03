@@ -167,7 +167,7 @@ kubectl apply -f manifests/mcp-tool-ratelimit.yaml
 # calls 1–5: get_me OK; calls 6–7: rate limit exceeded
 ```
 
-For a **standalone** walkthrough that installs agentgateway from scratch, see [`RATE_LIMIT.md`](RATE_LIMIT.md).
+For a **standalone** walkthrough that installs agentgateway from scratch, see [`RATE_LIMIT.md`](RATE_LIMIT.md). The blog-style write-up is [`blog/rate-limiting-mcp-tools-with-agentgateway-on-kubernetes.md`](blog/rate-limiting-mcp-tools-with-agentgateway-on-kubernetes.md).
 
 ## Observability (Part 2)
 
