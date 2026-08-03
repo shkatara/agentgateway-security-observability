@@ -158,6 +158,8 @@ npx @modelcontextprotocol/inspector@0.21.2 \
 
 Cap each tool at **5 `tools/call` requests per minute** using global rate limiting (CEL on the JSON-RPC body). Handshake methods stay unlimited.
 
+If you already finished steps 1–5 above (cluster, agentgateway install, proxy, GitHub MCP route), apply the rate-limit pieces:
+
 ```sh
 kubectl apply -f manifests/ratelimit-service.yaml
 kubectl apply -f manifests/mcp-tool-ratelimit.yaml
@@ -165,7 +167,7 @@ kubectl apply -f manifests/mcp-tool-ratelimit.yaml
 # calls 1–5: get_me OK; calls 6–7: rate limit exceeded
 ```
 
-Full walkthrough: [`RATE_LIMIT.md`](RATE_LIMIT.md).
+For a **standalone** walkthrough that installs agentgateway from scratch, see [`RATE_LIMIT.md`](RATE_LIMIT.md).
 
 ## Observability (Part 2)
 
