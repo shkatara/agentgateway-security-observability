@@ -2,6 +2,8 @@
 
 End-to-end demo: install agentgateway on a local `kind` cluster, route GitHub MCP through it, then stop a tool after **5 `tools/call` requests in the last minute**. MCP session setup (`initialize`, `tools/list`) stays unlimited.
 
+Written walkthrough (same style as the series): [`blog/rate-limiting-mcp-tools-with-agentgateway-on-kubernetes.md`](blog/rate-limiting-mcp-tools-with-agentgateway-on-kubernetes.md).
+
 This uses agentgateway **global rate limiting** with CEL descriptors that read the JSON-RPC body. Local rate limits cannot do that — they count every HTTP POST to `/mcp-github` the same way, including handshake traffic.
 
 Official reference: [Rate limiting for MCP](https://agentgateway.dev/docs/kubernetes/latest/mcp/rate-limit/).
