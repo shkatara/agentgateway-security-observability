@@ -10,7 +10,11 @@ tags: ["kubernetes", "ai-agents", "mcp", "rate-limiting", "agentgateway"]
 draft: true
 ---
 
-This is Part 3 of the series. In [Part 1](https://blog.kubesimplify.com/controlling-mcp-tools-with-agentgateway-on-kubernetes) you put agents behind **agentgateway** so they hold no secrets and can only call the tools you allow. In [Part 2](https://blog.kubesimplify.com/llm-costs-and-observability-with-agentgateway-on-kubernetes) you made that traffic visible: token cost, per-tool usage, blocked attempts on a Grafana dashboard. Allow-lists answer *who can call which tool*. Observability answers *what did it cost*. This part answers the question that shows up the moment an agent gets stuck in a loop: **how many times can it call that tool before we stop it?**
+This is Part 3 of the series. In [Part 1](https://blog.kubesimplify.com/controlling-mcp-tools-with-agentgateway-on-kubernetes) you put agents behind **agentgateway** so they hold no secrets and can only call the tools you allow. In [Part 2](https://blog.kubesimplify.com/llm-costs-and-observability-with-agentgateway-on-kubernetes) you made that traffic visible: token cost, per-tool usage, blocked attempts on a Grafana dashboard.
+
+Those two pieces feel complete until Friday afternoon, when an agent that is *allowed* to call a tool calls it three hundred times.
+
+Allow-lists answer *who can call which tool*. Observability answers *what did it cost*. This part answers the question that shows up once both of those are in place: **how many times can it call that tool before we stop it?**
 
 By the end you will have global rate limiting on MCP `tools/call` only: **5 calls per minute per tool**. Session handshake traffic (`initialize`, `tools/list`) stays unlimited. The sixth call in the same minute comes back as rate limit exceeded.
 
@@ -28,6 +32,7 @@ What you'll build in Part 3:
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
+- [Why you'd rate-limit tool calls in the first place](#why-youd-rate-limit-tool-calls-in-the-first-place)
 - [Why tool-call rate limits are not just "HTTP rate limits"](#why-tool-call-rate-limits-are-not-just-http-rate-limits)
 - [Local vs global rate limiting](#local-vs-global-rate-limiting)
 - [The architecture we'll build](#the-architecture-well-build)
@@ -53,6 +58,60 @@ You can start from Part 1's cluster, or follow this guide from a clean machine. 
 Clone the companion repo and run every command from its root. Secrets stay in your shell; nothing sensitive is committed.
 
 If you already finished Part 1 through the GitHub MCP route and still have the port-forward on `localhost:8080`, skip ahead to [Step 2](#step-2-deploy-redis-and-the-envoy-rate-limit-service).
+
+## Why you'd rate-limit tool calls in the first place
+
+Here's a scenario that is playing out the moment teams finish the allow-list work from Part 1.
+
+You did the right thing. The agent can no longer call `delete_repository`. It can call `search_repositories`, `create_issue`, and `get_me`. The policy is clean. The dashboard from Part 2 is green. Then a user asks a slightly ambiguous question, the model gets stuck, and the agent enters a retry loop: call the tool, read a partial answer, call it again, call it again. Ten minutes later GitHub has rate-limited your org PAT, your MCP server is pegged, and the Grafana panel for that one tool looks like a skyscraper.
+
+Nothing was "unauthorized." Every call was allowed. That is the gap rate limiting fills.
+
+An allow-list is a boolean: yes or no. Production traffic needs a second dial: **how often**. Without it, these are the failure modes that keep showing up:
+
+### 1. The agent retry loop
+
+LLMs are not careful callers. When a tool returns something unexpected — empty results, a timeout, a soft error — many agents simply try again. Or they rephrase the query and try again. Or the planner decides the first result was incomplete and fires the same tool five more times in one turn.
+
+That is fine for a cheap read. It is not fine for a tool that hits a metered API, opens a ticket, or kicks off a job. Rate limiting turns "the model got confused" into "the gateway said stop," instead of hoping the prompt says "don't retry too much."
+
+### 2. Expensive tools that are still legitimate
+
+Some tools are allowed *and* costly. Examples teams actually ship:
+
+- A `search_*` tool that fans out to Elasticsearch or a paid search API.
+- A `summarize_repo` / `analyze_codebase` tool that itself calls an LLM.
+- A `trigger_pipeline` or `run_eval` tool that burns CI minutes.
+- A long-running MCP tool that holds a worker for minutes per call.
+
+You want the agent to have these. You do not want one chat session to invoke `trigger_pipeline` forty times because the model is "being thorough." A per-tool ceiling (say 5/min, or 2/min for the expensive ones) is the difference between a useful capability and an accidental denial-of-wallet.
+
+### 3. Side-effecting tools
+
+Read tools spam your backends. Write tools spam your *world*.
+
+Think `create_issue`, `send_slack_message`, `open_pull_request`, `page_oncall`, `refund_customer`. Allowing them is a product decision. Leaving them unbounded is an incident waiting for a creative prompt. Rate limiting is a backstop when prompt instructions and tool descriptions are not enough — which, for agents, they often aren't.
+
+### 4. Shared backends and noisy neighbors
+
+One MCP server often sits behind many agents: a shared GitHub PAT, a shared database tool server, a shared internal API. Without a per-tool budget, the noisiest agent wins. It burns the provider's rate limit, exhausts connection pools, and the careful agents on the same backend start failing for reasons that look like "infrastructure is down."
+
+A gateway-enforced cap makes fairness a policy, not a hope that every team wrote polite agents.
+
+### 5. Allow-lists are not a substitute for budgets
+
+Part 1 answered *which* tools. Part 2 showed you the damage after the fact. Neither stops a runaway session in the moment.
+
+| Control | What it stops | What it does not stop |
+| --- | --- | --- |
+| Tool allow-list | Calling tools you never approved | Calling an *approved* tool 500 times |
+| Cost dashboard / alerts | Nothing in real time (you *see* the spike) | The spike itself |
+| Prompt instructions | Soft guidance | Anything, once the model ignores them |
+| **Per-tool rate limit** | Unbounded `tools/call` volume | Tools you should have denied entirely (use the allow-list) |
+
+You want both: deny what must never happen, and throttle what may happen only so often.
+
+That is why this part exists. Next we have to be precise about *what* we are counting, because if you rate-limit the wrong thing you will throttle MCP handshakes and wonder why agents cannot even list their tools.
 
 ## Why tool-call rate limits are not just "HTTP rate limits"
 
@@ -331,7 +390,7 @@ kind delete cluster --name agentgateway-demo
 
 ## Conclusion
 
-Allow-lists stop the wrong tool. Observability shows the bill. Rate limits stop a *right* tool from running away.
+The problem was never only "unauthorized tools." It was also authorized tools with no ceiling: retry loops, expensive searches, side-effecting writes, and noisy neighbors sharing one backend. Allow-lists stop the wrong tool. Observability shows the bill. Rate limits stop a *right* tool from running away.
 
 Here's what you accomplished in Part 3:
 
